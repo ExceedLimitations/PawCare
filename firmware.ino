@@ -101,7 +101,7 @@ void handleBuzzer() {
 // Bump FIRMWARE_VERSION whenever you build a new binary to deploy.
 // Host version.json and firmware.bin at OTA_VERSION_URL / OTA_BIN_URL.
 // Example version.json: {"version":"1.0.1","url":"https://yoursite.com/firmware/firmware.bin"}
-#define FIRMWARE_VERSION  "1.3.20"
+#define FIRMWARE_VERSION  "1.3.21"
 #define OTA_VERSION_URL   "https://pawcare-rcd9.onrender.com/firmware/version.json"
 
 // ISRG Root X1 (Let's Encrypt Root CA) — expires 2035-06-04
@@ -995,11 +995,18 @@ void loop() {
   if (triggerTare) {
     triggerTare = false;
     Serial.println("[TARE] Executing deferred tare...");
-    
-    // Do NOT guard this with scale.is_ready(). The HX711 only signals ready 
-    // for a tiny fraction of a second at 10Hz. scale.tare() is a blocking call
-    // that inherently waits for the chip to become ready to take its samples.
-    scale.tare();               // Zero the HX711 — takes ~800 ms (safe here in loop)
+
+    // Disconnect MQTT briefly so the WiFi radio goes quiet during tare.
+    // scale.tare() takes 20 samples internally -- WiFi interrupts firing during
+    // that window corrupt the HX711 SCK clock pulses and skew the offset
+    // baseline, causing inconsistent readings after every button/MQTT tare.
+    // At boot, tare() runs before MQTT connects (quiet RF), which is why
+    // boot tare is accurate but button tare is not. reconnect() in loop()
+    // will automatically re-establish the MQTT connection within ~5 s.
+    client.disconnect();
+    delay(300); // let any in-flight TX drain before sampling
+
+    scale.tare(20);             // 20 samples -- more robust to residual RF noise
     driftOffset         = 0.0;
     currentBowlWeight   = 0.0;
     lastDispensedWeight = 0.0;
