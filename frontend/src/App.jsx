@@ -6,7 +6,7 @@ import petAvatar from './assets/pet_avatar.png';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
 
-const chartEndpoints = { day: '/feedings/daily', week: '/feedings/weekly', month: '/feedings/monthly' };
+const chartEndpoints = { day: '/feedings/daily', week: '/feedings/weekly?fallback=latest', month: '/feedings/monthly?fallback=latest' };
 const manilaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' });
 
 // Cat Paw SVG Icon
@@ -403,7 +403,9 @@ export default function App() {
   const [chartRevision, setChartRevision] = useState(0);
   const [chartFeedings, setChartFeedings] = useState([]);
   const [loadedChartURL, setLoadedChartURL] = useState(null);
-  const chartURL = chartEndpoints[chartPeriod] + (chartPeriod === 'month' && historyMonth ? '?date=' + historyMonth + '-01' : '');
+  const chartURL = chartPeriod === 'month' && historyMonth
+    ? '/feedings/monthly?date=' + historyMonth + '-01'
+    : chartEndpoints[chartPeriod];
   const monthDays = historyMonth
     ? new Date(Date.UTC(Number(historyMonth.slice(0, 4)), Number(historyMonth.slice(5)), 0)).getUTCDate()
     : 30;

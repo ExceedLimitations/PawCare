@@ -11,7 +11,8 @@ exports.historyHandler = period => async event => {
   if (!db) return json(500, { error: "Database unavailable" });
   try {
     await importTrialHistory(db);
-    const rows = await readFeedingHistory(db, period, event.queryStringParameters?.date, process.env.TZ || "Asia/Manila");
+    const query = event.queryStringParameters ?? {};
+    const rows = await readFeedingHistory(db, period, query.date, process.env.TZ || "Asia/Manila", query.fallback === 'latest');
     return rows ? json(200, rows) : json(400, { error: "Invalid history date" });
   } catch (err) {
     console.warn("[Firebase] Error fetching feeding history:", err.message);
