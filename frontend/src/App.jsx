@@ -5,13 +5,8 @@ import { useNotifications } from './hooks/useNotifications';
 import petAvatar from './assets/pet_avatar.png';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
-import FeedingRecords from './components/FeedingRecords';
 
-const chartPeriods = {
-  day: { label: 'Day', title: "Today's feeding volume", endpoint: '/feedings/daily' },
-  week: { label: 'Week', title: '7-day feeding volume', endpoint: '/feedings/weekly' },
-  month: { label: 'Month', title: '30-day feeding volume', endpoint: '/feedings/monthly' },
-};
+const chartEndpoints = { day: '/feedings/daily', week: '/feedings/weekly', month: '/feedings/monthly' };
 const manilaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' });
 
 // Cat Paw SVG Icon
@@ -399,16 +394,20 @@ export default function App() {
   const [lastFed, setLastFed] = useState(null);
   const [schedules, setSchedules] = useState([]);
   const [recentFeedings, setRecentFeedings] = useState([]);
-  const [chartPeriod, setChartPeriod] = useState('week');
-  const [chartDate, setChartDate] = useState('');
-  const [today, setToday] = useState(() => manilaDate.format(new Date()));
+  const [historyMonth] = useState(() => {
+    const month = new URLSearchParams(window.location.search).get('month');
+    const currentMonth = manilaDate.format(new Date()).slice(0, 7);
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= currentMonth ? month : '';
+  });
+  const [chartPeriod, setChartPeriod] = useState(historyMonth ? 'month' : 'week');
   const [chartRevision, setChartRevision] = useState(0);
-  const [selectedRecords, setSelectedRecords] = useState(null);
   const [chartFeedings, setChartFeedings] = useState([]);
   const [loadedChartURL, setLoadedChartURL] = useState(null);
-  const chartURL = chartPeriods[chartPeriod].endpoint + (chartDate ? '?date=' + chartDate : '');
+  const chartURL = chartEndpoints[chartPeriod] + (chartPeriod === 'month' && historyMonth ? '?date=' + historyMonth + '-01' : '');
+  const monthDays = historyMonth
+    ? new Date(Date.UTC(Number(historyMonth.slice(0, 4)), Number(historyMonth.slice(5)), 0)).getUTCDate()
+    : 30;
   const isChartLoading = loadedChartURL !== chartURL;
-  const trialRecords = useMemo(() => chartFeedings.flatMap(row => row.trials ?? []), [chartFeedings]);
   const [feeding, setFeeding] = useState(false);
   const [dispenseSuccess, setDispenseSuccess] = useState(false);
   const [alerts, setAlerts] = useState([]);
@@ -684,7 +683,6 @@ export default function App() {
       const day = manilaDate.format(new Date());
       if (day !== currentDay) {
         currentDay = day;
-        setToday(day);
         setChartRevision(value => value + 1);
         authFetch('/feedings/today').then(r => r.json())
           .then(d => { if (d && !d.error) setFeedingsToday(d.count || 0); })
@@ -887,10 +885,6 @@ export default function App() {
   const chartOptions = useMemo(() => ({
     responsive: true,
     maintainAspectRatio: false,
-    onClick: (_, elements) => {
-      const records = chartFeedings[elements[0]?.index]?.trials;
-      if (records?.length) setSelectedRecords(records);
-    },
     // Smooth bar grow-in animation on every data update
     animation: {
       duration: 400,
@@ -910,12 +904,8 @@ export default function App() {
         cornerRadius: 8,
         displayColors: false,
         callbacks: {
-          afterBody: ([item]) => {
-            const trials = chartFeedings[item.dataIndex]?.trials;
-            if (!trials?.length) return '';
-            const source = trials[0].source === 'simulated' ? 'Simulated' : 'Supplied';
-            return `${source} trials: ${trials.length}`;
-          },
+          afterBody: ([item]) => chartFeedings[item.dataIndex]?.trials?.some(t => t.source === 'simulated')
+            ? 'Includes simulated data' : '',
         },
       }
     },
@@ -1271,19 +1261,18 @@ export default function App() {
         {/* Middle Column — Charts & Schedules */}
         <section className="main-column">
           <div className="tactile-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <div className="card-header" style={{ marginBottom: 0 }}>
                 <BarChart3 size={18} />
                 <span className="label-caps">
-                  {chartDate ? chartPeriods[chartPeriod].label + ' feeding volume' : chartPeriods[chartPeriod].title}
+                  {chartPeriod === 'day' ? 'TODAY\'S FEEDING VOLUME' : chartPeriod === 'month' ? `${monthDays}-DAY FEEDING VOLUME` : '7-DAY FEEDING VOLUME'}
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                {Object.entries(chartPeriods).map(([p, view]) => (
+              <div style={{ display: 'flex', gap: '4px' }}>
+                {['day', 'week', 'month'].map(p => (
                   <button
                     key={p}
                     onClick={() => setChartPeriod(p)}
-                    aria-pressed={chartPeriod === p}
                     style={{
                       padding: '4px 10px',
                       fontSize: '0.72rem',
@@ -1299,25 +1288,10 @@ export default function App() {
                       borderColor: chartPeriod === p ? 'var(--text-main)' : 'var(--border-dark)',
                     }}
                   >
-                    {view.label}
+                    {p === 'day' ? 'Day' : p === 'week' ? 'Week' : 'Month'}
                   </button>
                 ))}
               </div>
-            </div>
-            <div className="history-controls">
-              <label>
-                {chartPeriod === 'month' ? 'Calendar month' : chartPeriod === 'week' ? 'Week ending' : 'Date'}
-                <input
-                  type={chartPeriod === 'month' ? 'month' : 'date'}
-                  max={chartPeriod === 'month' ? today.slice(0, 7) : today}
-                  value={chartPeriod === 'month' ? chartDate.slice(0, 7) : chartDate}
-                  onChange={event => {
-                    const value = event.target.value;
-                    setChartDate(value && chartPeriod === 'month' ? value + '-01' : value);
-                  }}
-                />
-              </label>
-              {chartDate && <button className="btn-secondary" onClick={() => setChartDate('')}>Latest</button>}
             </div>
             <div style={{ height: '260px', width: '100%', position: 'relative', transition: 'opacity 0.3s ease', opacity: isChartLoading ? 0.4 : 1 }}>
               {!isChartLoading && chartFeedings.length > 0 ? (
@@ -1346,13 +1320,6 @@ export default function App() {
                 </div>
               )}
             </div>
-            {!isChartLoading && trialRecords.length > 0 && (
-              <div className="history-controls">
-                <button className="btn-secondary" onClick={() => setSelectedRecords(trialRecords)}>View trial records ({trialRecords.length})</button>
-                {trialRecords.some(row => row.source === 'simulated') && <span>Includes simulated data</span>}
-              </div>
-            )}
-            {selectedRecords && <FeedingRecords records={selectedRecords} onClose={() => setSelectedRecords(null)} />}
           </div>
 
           <FeedingTimeline
