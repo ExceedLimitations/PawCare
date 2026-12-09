@@ -12,6 +12,8 @@ const { initializeApp, cert } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
+const { importTrialHistory } = require("./lib/trial-history-data");
+const { readFeedingHistory } = require("./lib/feeding-history");
 
 let firestoreDb = null;
 try {
@@ -30,19 +32,6 @@ try {
 
   initializeApp(appOptions);
   firestoreDb = getFirestore();
-  console.log("[Firebase] SDK initialized — testing live Firestore connection...");
-  // Async connectivity probe — runs after server starts
-  (async () => {
-    try {
-      await firestoreDb.collection("_ping").doc("test").set({ ts: Date.now() });
-      await firestoreDb.collection("_ping").doc("test").delete();
-      console.log("[Firebase] ✅ Firestore is LIVE — using Firebase as database.");
-    } catch (err) {
-      console.error("[Firebase] ❌ Firestore connection FAILED:", err.message);
-      console.error("[Firebase] → Fix: Go to https://console.firebase.google.com/project/pawcare-12402/firestore and create the database.");
-      process.exit(1); // Crash the server if Firebase isn't connected
-    }
-  })();
 } catch (err) {
   console.error("[Firebase] Could not initialize Firebase Admin. Check your GOOGLE_APPLICATION_CREDENTIALS or FIREBASE_SERVICE_ACCOUNT env var.", err.message);
   process.exit(1);
@@ -277,87 +266,18 @@ app.get("/feedings/today", authenticate, async (_req, res) => {
   }
 });
 
-async function aggregateFeedings(res, daysBack, keyFn, sortFn) {
-  const cutoffIso = getLocalCutoffISO(daysBack);
-
-  try {
-    const snap = await firestoreDb.collection("feedings").where("timestamp", ">=", cutoffIso).get();
-    const result = {};
-    snap.forEach(doc => {
-      const f = doc.data();
-      const key = keyFn(f);
-      if (!result[key]) result[key] = { key, count: 0, total_g: 0 };
-      result[key].count++;
-      result[key].total_g += Number(f.portion_g) || 0;
-    });
-    return Object.values(result).sort(sortFn);
-  } catch (err) {
-    console.error("[Firebase] Error fetching aggregated feedings:", err.message);
-    if (!res.headersSent) res.status(500).json({ error: "Database error" });
-    return null;
-  }
+for (const period of ["daily", "weekly", "monthly"]) {
+  app.get(`/feedings/${period}`, authenticate, async (req, res) => {
+    try {
+      const rows = await readFeedingHistory(firestoreDb, period, req.query.date, LOCAL_TZ);
+      if (!rows) return res.status(400).json({ error: "Invalid history date" });
+      return res.json(rows);
+    } catch (err) {
+      console.error("[Firebase] Error fetching feeding history:", err.message);
+      return res.status(500).json({ error: "Database error" });
+    }
+  });
 }
-
-/**
- * Pad a sorted array of { day, count, total_g } with zero entries for any
- * missing dates between daysBack days ago and today (inclusive), using LOCAL_TZ
- * so the date labels match what the user sees in the dashboard.
- */
-function padDays(data, daysBack) {
-  const MANILA_OFFSET_MS = new Date(
-    new Date().toLocaleString('en-US', { timeZone: LOCAL_TZ })
-  ).getTime() - new Date(new Date().toLocaleString('en-US', { timeZone: 'UTC' })).getTime();
-
-  const todayLocal = new Date(Date.now() + MANILA_OFFSET_MS);
-  const result = [];
-
-  for (let i = daysBack; i >= 0; i--) {
-    const d = new Date(todayLocal);
-    // Use UTC getters/setters, not local ones — todayLocal already has LOCAL_TZ's
-    // offset baked into its epoch value. Reading it back with local Date methods
-    // would additionally apply the process's own TZ offset (when process.env.TZ
-    // is set, e.g. to match LOCAL_TZ), double-shifting the date. getLocalCutoffISO
-    // above uses the same UTC-getter approach for this reason.
-    d.setUTCDate(d.getUTCDate() - i);
-    const iso = d.toISOString().slice(0, 10);
-    const found = data.find(r => r.day === iso);
-    result.push(found || { day: iso, count: 0, total_g: 0 });
-  }
-  return result;
-}
-
-app.get("/feedings/weekly", authenticate, async (_req, res) => {
-  const keyFn = (f) => getLocalISO(f.timestamp).slice(0, 10);
-  const sortFn = (a, b) => a.key.localeCompare(b.key);
-  const data = await aggregateFeedings(res, 6, keyFn, sortFn);
-  if (data) {
-    const renamed = data.map(d => ({ day: d.key, count: d.count, total_g: d.total_g }));
-    // Pad so every day in the last 7 days appears, even days with no feedings.
-    return res.json(padDays(renamed, 6));
-  }
-});
-
-app.get("/feedings/monthly", authenticate, async (_req, res) => {
-  const keyFn = (f) => getLocalISO(f.timestamp).slice(0, 10);
-  const sortFn = (a, b) => a.key.localeCompare(b.key);
-  const data = await aggregateFeedings(res, 29, keyFn, sortFn);
-  if (data) {
-    const renamed = data.map(d => ({ day: d.key, count: d.count, total_g: d.total_g }));
-    // Pad so every day in the last 30 days appears, even days with no feedings.
-    return res.json(padDays(renamed, 29));
-  }
-});
-
-app.get("/feedings/daily", authenticate, async (_req, res) => {
-  const keyFn = (f) => getLocalISO(f.timestamp).slice(11, 13);
-  const sortFn = (a, b) => a.key.localeCompare(b.key);
-  const data = await aggregateFeedings(res, 0, keyFn, sortFn);
-  if (data) {
-    const renamed = data.map(d => ({ hour: d.key, count: d.count, total_g: d.total_g }));
-    return res.json(renamed);
-  }
-});
-
 
 app.get("/feedings/recent", authenticate, async (_req, res) => {
   try {
@@ -990,8 +910,11 @@ setInterval(async () => {
 }, 30_000); // Check every 30 s so we never miss a 1-minute window
 
 /* ─────────────────────────── Start ──────────────────────────── */
-server.listen(PORT, () => {
-  console.log(`\n[Server] PawFeed server running → http://localhost:${PORT}`);
-  console.log(`    MQTT broker : ${MQTT_BROKER}`);
-  console.log(`    Database    : Firebase Firestore (Strictly)\n`);
+importTrialHistory(firestoreDb).then(() => {
+  server.listen(PORT, () => {
+    console.log(`[Server] PawCare listening on port ${PORT}. Firestore history is ready.`);
+  });
+}).catch(err => {
+  console.error("[Firebase] Could not initialize feeding history:", err.message);
+  process.exit(1);
 });

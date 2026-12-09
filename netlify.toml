@@ -18,6 +18,16 @@
   status = 200
 
 [[redirects]]
+  from   = "/feedings/daily"
+  to     = "/.netlify/functions/feedings-daily"
+  status = 200
+
+[[redirects]]
+  from   = "/feedings/monthly"
+  to     = "/.netlify/functions/feedings-monthly"
+  status = 200
+
+[[redirects]]
   from   = "/feedings/weekly"
   to     = "/.netlify/functions/feedings-weekly"
   status = 200
