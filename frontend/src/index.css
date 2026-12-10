@@ -143,12 +143,35 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 }
 .card-header .label-caps { color: var(--text-muted); }
 
+.feeding-chart { container-type: inline-size; }
+.chart-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 14px; }
+.chart-heading .card-header { margin: 0; }
+.chart-range { color: var(--text-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .chart-date-filter {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  margin-bottom: 16px; font-size: 0.82rem;
+  display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); gap: 14px;
+  margin-bottom: 18px; padding: 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-md); background: var(--bg-muted);
 }
-.chart-date-filter label { color: var(--text-muted); font-weight: 600; }
-.chart-date-filter .form-input { width: auto; max-width: 100%; padding: 6px 10px; font-size: inherit; }
+.chart-filter-field { display: grid; gap: 5px; min-width: 0; }
+.chart-filter-field > label, .chart-filter-field > span { color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
+.chart-periods {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px;
+  border: 1px solid var(--border-dark); border-radius: var(--radius-sm); background: var(--bg-subtle);
+}
+.chart-periods button, .chart-reset {
+  border: 0; border-radius: 5px; background: transparent; cursor: pointer;
+  font-size: 0.82rem; font-weight: 600; color: var(--text-muted);
+}
+.chart-periods button:hover, .chart-reset:hover { background: var(--accent-subtle); color: var(--text-main); }
+.chart-periods button[aria-pressed="true"] { background: var(--accent-primary); color: white; box-shadow: var(--shadow-xs); }
+.chart-picker { display: flex; gap: 6px; min-width: 0; }
+.chart-picker .form-input { min-width: 0; flex: 1; height: 40px; padding: 6px 10px; background: var(--bg-card); font-size: 0.87rem; }
+.chart-reset { padding: 0 6px; }
+.chart-date-filter button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+@container (max-width: 420px) {
+  .chart-date-filter { grid-template-columns: 1fr; gap: 10px; }
+  .chart-periods, .chart-picker .form-input { min-height: 44px; }
+}
 .chart-date-hint { margin-top: 8px; color: var(--text-muted); font-size: 0.78rem; text-align: center; }
 .chart-message { display: grid; place-items: center; height: 100%; text-align: center; color: var(--text-muted); }
 

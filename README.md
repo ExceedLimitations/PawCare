@@ -316,9 +316,9 @@ All endpoints except `GET /health`, `POST /login`, `GET /firmware/version.json`,
 | `POST` | `/feed` | ✅ | Dispatch a food dispense. Body: `{ "portion": 80, "type": "manual" }`. Portion clamped to 1–500 g; defaults to 45 g if omitted or invalid. Rate-limited to 30 req/min. |
 | `GET` | `/feedings/today` | ✅ | Today's total feed count and grams. |
 | `GET` | `/feedings/recent` | ✅ | Last 50 feeding records (newest first). |
-| `GET` | `/feedings/weekly` | ✅ | Daily totals for the past 7 days (zero-padded). |
-| `GET` | `/feedings/monthly` | ✅ | Daily totals for the past 30 days (zero-padded). |
-| `GET` | `/feedings/daily` | ✅ | Hourly breakdown for today. |
+| `GET` | `/feedings/weekly` | ✅ | Daily totals for seven days ending on `date` (defaults to today). Add `range=calendar` with a date for its Monday–Sunday week. |
+| `GET` | `/feedings/monthly` | ✅ | Daily totals for the past 30 days, or the calendar month containing `date`. |
+| `GET` | `/feedings/daily` | ✅ | Hourly totals for `date` (YYYY-MM-DD, defaults to today). |
 
 ### Sensor & Status
 

@@ -8,11 +8,14 @@ import { getRelativePosition } from 'chart.js/helpers';
 import { Bar } from 'react-chartjs-2';
 
 const chartViews = {
-  day: { endpoint: '/feedings/daily', title: "Today's feeding volume" },
-  week: { endpoint: '/feedings/weekly', title: '7-day feeding volume' },
-  month: { endpoint: '/feedings/monthly', title: '30-day feeding volume' },
+  day: { endpoint: '/feedings/daily', label: 'Day', field: 'Date' },
+  week: { endpoint: '/feedings/weekly', label: 'Week', field: 'Week of' },
+  month: { endpoint: '/feedings/monthly', label: 'Month', field: 'Calendar month' },
 };
 const manilaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' });
+const chartRangeFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+});
 
 function isHistoryDate(date, today) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '0001-01-01' || date > today) return false;
@@ -406,29 +409,37 @@ export default function App() {
   const [schedules, setSchedules] = useState([]);
   const [recentFeedings, setRecentFeedings] = useState([]);
   const today = manilaDate.format(new Date());
-  const [linkedMonthDate] = useState(() => {
+  const [selectedDate, setSelectedDate] = useState(() => {
     const month = new URLSearchParams(window.location.search).get('month');
     const firstDay = month + '-01';
     return isHistoryDate(firstDay, today) ? firstDay : '';
   });
-  const [chartPeriod, setChartPeriod] = useState(linkedMonthDate ? 'month' : 'week');
-  const [selectedDate, setSelectedDate] = useState('');
+  const [chartPeriod, setChartPeriod] = useState(selectedDate ? 'month' : 'week');
+  const [detailDate, setDetailDate] = useState('');
   const [chartRevision, setChartRevision] = useState(0);
   const [chartFeedings, setChartFeedings] = useState([]);
   const [chartLoadFailed, setChartLoadFailed] = useState(false);
   const [loadedChartURL, setLoadedChartURL] = useState(null);
   const chartView = chartViews[chartPeriod];
   const isDayView = chartPeriod === 'day';
-  const overviewDate = chartPeriod === 'month' ? linkedMonthDate : '';
-  const historyDate = isDayView ? selectedDate : overviewDate;
+  const isMonthView = chartPeriod === 'month';
+  const historyDate = (isDayView && detailDate) || selectedDate;
   const defaultQuery = isDayView ? '' : '?fallback=latest';
-  const chartQuery = historyDate ? '?date=' + historyDate : defaultQuery;
+  const weekRange = chartPeriod === 'week' ? '&range=calendar' : '';
+  const chartQuery = historyDate ? '?date=' + historyDate + weekRange : defaultQuery;
   const chartURL = !historyDate || isHistoryDate(historyDate, today) ? chartView.endpoint + chartQuery : null;
   const isChartLoading = chartURL && loadedChartURL !== chartURL;
   const hasChartFeedings = chartFeedings.some(row => row.count > 0);
-  function showFeedingDay(date) {
-    setSelectedDate(date);
-    setChartPeriod('day');
+  let displayedRange = '';
+  if (chartURL && isDayView) {
+    displayedRange = chartRangeFormat.format(new Date(historyDate || today));
+  } else if (chartURL && !isChartLoading && chartFeedings.length) {
+    displayedRange = chartRangeFormat.formatRange(new Date(chartFeedings[0].day), new Date(chartFeedings.at(-1).day));
+  }
+
+  function changeChartDate(value) {
+    setDetailDate('');
+    setSelectedDate(value && isMonthView ? value + '-01' : value);
   }
   function selectPlottedDay(event) {
     const chart = ChartJS.getChart(event.currentTarget);
@@ -437,7 +448,10 @@ export default function App() {
     const axis = chart.scales.x;
     if (x < axis.left || x > axis.right || y < chart.chartArea.top || y > axis.bottom) return;
     const date = axis.getLabelForValue(axis.getValueForPixel(x));
-    if (isHistoryDate(date, today)) showFeedingDay(date);
+    if (isHistoryDate(date, today)) {
+      setDetailDate(date);
+      setChartPeriod('day');
+    }
   }
   const [feeding, setFeeding] = useState(false);
   const [dispenseSuccess, setDispenseSuccess] = useState(false);
@@ -1303,59 +1317,48 @@ export default function App() {
 
         {/* Middle Column — Charts & Schedules */}
         <section className="main-column">
-          <div className="tactile-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-              <div className="card-header" style={{ marginBottom: 0 }}>
+          <div className="tactile-card feeding-chart">
+            <div className="chart-heading">
+              <div className="card-header">
                 <BarChart3 size={18} />
-                <span className="label-caps">
-                  {historyDate ? (isDayView ? 'Hourly feeding volume' : 'Monthly feeding volume') : chartView.title}
-                </span>
+                <h2 className="label-caps">Feeding volume</h2>
               </div>
-              <div style={{ display: 'flex', gap: '4px' }}>
-                {['day', 'week', 'month'].map(p => (
-                  <button
-                    key={p}
-                    onClick={() => setChartPeriod(p)}
-                    aria-pressed={chartPeriod === p}
-                    style={{
-                      padding: '4px 10px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      borderRadius: '6px',
-                      border: '1px solid',
-                      cursor: 'pointer',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                      transition: 'all 0.15s',
-                      backgroundColor: chartPeriod === p ? 'var(--text-main)' : 'transparent',
-                      color: chartPeriod === p ? 'white' : 'var(--text-muted)',
-                      borderColor: chartPeriod === p ? 'var(--text-main)' : 'var(--border-dark)',
-                    }}
-                  >
-                    {p === 'day' ? 'Day' : p === 'week' ? 'Week' : 'Month'}
-                  </button>
-                ))}
-              </div>
+              <span className="chart-range" aria-live="polite">{displayedRange}</span>
             </div>
             <div className="chart-date-filter">
-              <label htmlFor="feeding-volume-date">View date</label>
-              <input
-                id="feeding-volume-date"
-                className="form-input"
-                type="date"
-                min="0001-01-01"
-                max={today}
-                value={isDayView ? selectedDate : ''}
-                aria-invalid={!chartURL}
-                aria-describedby={chartURL ? undefined : 'feeding-date-error'}
-                onChange={event => showFeedingDay(event.target.value)}
-              />
-              {isDayView && selectedDate && <button className="btn-secondary" onClick={() => showFeedingDay('')}>Today</button>}
+              <div className="chart-filter-field">
+                <span id="chart-view-label">View</span>
+                <div className="chart-periods" role="group" aria-labelledby="chart-view-label">
+                  {Object.entries(chartViews).map(([period, view]) => (
+                    <button key={period} type="button" aria-pressed={chartPeriod === period} onClick={() => setChartPeriod(period)}>
+                      {view.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="chart-filter-field">
+                <label htmlFor="feeding-volume-date">{chartView.field}</label>
+                <div className="chart-picker">
+                  <input
+                    id="feeding-volume-date"
+                    className="form-input"
+                    type={isMonthView ? 'month' : 'date'}
+                    min={isMonthView ? '0001-01' : '0001-01-01'}
+                    max={isMonthView ? today.slice(0, 7) : today}
+                    value={isMonthView ? historyDate.slice(0, -3) : historyDate}
+                    placeholder={isMonthView ? 'YYYY-MM' : 'YYYY-MM-DD'}
+                    aria-invalid={!chartURL}
+                    aria-describedby={chartURL ? undefined : 'feeding-date-error'}
+                    onChange={event => changeChartDate(event.target.value)}
+                  />
+                  {historyDate && <button type="button" className="chart-reset" onClick={() => changeChartDate('')}>Reset</button>}
+                </div>
+              </div>
             </div>
             <div style={{ height: '260px', width: '100%', position: 'relative', transition: 'opacity 0.3s ease', opacity: isChartLoading ? 0.4 : 1 }}>
               {!chartURL ? (
                 <div id="feeding-date-error" className="chart-message" role="status">
-                  Choose today or an earlier date.
+                  {isMonthView ? 'Choose this month or an earlier month.' : 'Choose today or an earlier date.'}
                 </div>
               ) : !isChartLoading && hasChartFeedings ? (
                 <Bar

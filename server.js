@@ -269,7 +269,8 @@ app.get("/feedings/today", authenticate, async (_req, res) => {
 for (const period of ["daily", "weekly", "monthly"]) {
   app.get(`/feedings/${period}`, authenticate, async (req, res) => {
     try {
-      const rows = await readFeedingHistory(firestoreDb, period, req.query.date, LOCAL_TZ, req.query.fallback === 'latest');
+      const { date, fallback, range } = req.query;
+      const rows = await readFeedingHistory(firestoreDb, period, date, LOCAL_TZ, fallback === 'latest', range);
       if (!rows) return res.status(400).json({ error: "Invalid history date" });
       return res.json(rows);
     } catch (err) {
