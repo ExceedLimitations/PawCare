@@ -952,10 +952,6 @@ export default function App() {
         padding: 12,
         cornerRadius: 8,
         displayColors: false,
-        callbacks: {
-          afterBody: ([item]) => chartFeedings[item.dataIndex]?.trials?.some(t => t.source === 'simulated')
-            ? 'Includes simulated data' : '',
-        },
       }
     },
     scales: {
@@ -993,7 +989,7 @@ export default function App() {
         }
       }
     }
-  }), [chartPeriod, chartFeedings]);
+  }), [chartPeriod]);
 
   const handleLogout = () => {
     localStorage.removeItem('pawcare_auth');
