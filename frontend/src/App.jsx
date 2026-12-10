@@ -4,10 +4,21 @@ import { useSocket } from './hooks/useSocket';
 import { useNotifications } from './hooks/useNotifications';
 import petAvatar from './assets/pet_avatar.png';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend } from 'chart.js';
+import { getRelativePosition } from 'chart.js/helpers';
 import { Bar } from 'react-chartjs-2';
 
-const chartEndpoints = { day: '/feedings/daily', week: '/feedings/weekly?fallback=latest', month: '/feedings/monthly?fallback=latest' };
+const chartViews = {
+  day: { endpoint: '/feedings/daily', title: "Today's feeding volume" },
+  week: { endpoint: '/feedings/weekly', title: '7-day feeding volume' },
+  month: { endpoint: '/feedings/monthly', title: '30-day feeding volume' },
+};
 const manilaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Manila' });
+
+function isHistoryDate(date, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < '0001-01-01' || date > today) return false;
+  const timestamp = Date.parse(date);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().startsWith(date);
+}
 
 // Cat Paw SVG Icon
 const CatPawIcon = ({ size = 24, color = 'currentColor' }) => (
@@ -394,22 +405,40 @@ export default function App() {
   const [lastFed, setLastFed] = useState(null);
   const [schedules, setSchedules] = useState([]);
   const [recentFeedings, setRecentFeedings] = useState([]);
-  const [historyMonth] = useState(() => {
+  const today = manilaDate.format(new Date());
+  const [linkedMonthDate] = useState(() => {
     const month = new URLSearchParams(window.location.search).get('month');
-    const currentMonth = manilaDate.format(new Date()).slice(0, 7);
-    return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= currentMonth ? month : '';
+    const firstDay = month + '-01';
+    return isHistoryDate(firstDay, today) ? firstDay : '';
   });
-  const [chartPeriod, setChartPeriod] = useState(historyMonth ? 'month' : 'week');
+  const [chartPeriod, setChartPeriod] = useState(linkedMonthDate ? 'month' : 'week');
+  const [selectedDate, setSelectedDate] = useState('');
   const [chartRevision, setChartRevision] = useState(0);
   const [chartFeedings, setChartFeedings] = useState([]);
+  const [chartLoadFailed, setChartLoadFailed] = useState(false);
   const [loadedChartURL, setLoadedChartURL] = useState(null);
-  const chartURL = chartPeriod === 'month' && historyMonth
-    ? '/feedings/monthly?date=' + historyMonth + '-01'
-    : chartEndpoints[chartPeriod];
-  const monthDays = historyMonth
-    ? new Date(Date.UTC(Number(historyMonth.slice(0, 4)), Number(historyMonth.slice(5)), 0)).getUTCDate()
-    : 30;
-  const isChartLoading = loadedChartURL !== chartURL;
+  const chartView = chartViews[chartPeriod];
+  const isDayView = chartPeriod === 'day';
+  const overviewDate = chartPeriod === 'month' ? linkedMonthDate : '';
+  const historyDate = isDayView ? selectedDate : overviewDate;
+  const defaultQuery = isDayView ? '' : '?fallback=latest';
+  const chartQuery = historyDate ? '?date=' + historyDate : defaultQuery;
+  const chartURL = !historyDate || isHistoryDate(historyDate, today) ? chartView.endpoint + chartQuery : null;
+  const isChartLoading = chartURL && loadedChartURL !== chartURL;
+  const hasChartFeedings = chartFeedings.some(row => row.count > 0);
+  function showFeedingDay(date) {
+    setSelectedDate(date);
+    setChartPeriod('day');
+  }
+  function selectPlottedDay(event) {
+    const chart = ChartJS.getChart(event.currentTarget);
+    if (!chart) return;
+    const { x, y } = getRelativePosition(event.nativeEvent, chart);
+    const axis = chart.scales.x;
+    if (x < axis.left || x > axis.right || y < chart.chartArea.top || y > axis.bottom) return;
+    const date = axis.getLabelForValue(axis.getValueForPixel(x));
+    if (isHistoryDate(date, today)) showFeedingDay(date);
+  }
   const [feeding, setFeeding] = useState(false);
   const [dispenseSuccess, setDispenseSuccess] = useState(false);
   const [alerts, setAlerts] = useState([]);
@@ -843,17 +872,21 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || !chartURL) return;
     const controller = new AbortController();
     async function loadPeriod() {
       try {
         const res = await authFetch(chartURL, { signal: controller.signal });
         if (!res.ok) throw new Error(`Server responded ${res.status}`);
         const data = await res.json();
-        if (!controller.signal.aborted) setChartFeedings(Array.isArray(data) ? data : []);
+        if (!controller.signal.aborted) {
+          setChartFeedings(Array.isArray(data) ? data : []);
+          setChartLoadFailed(false);
+        }
       } catch (err) {
         if (!controller.signal.aborted) {
           setChartFeedings([]);
+          setChartLoadFailed(true);
           console.warn('Chart fetch failed:', err);
         }
       } finally {
@@ -868,7 +901,7 @@ export default function App() {
     labels: chartFeedings.map(f => {
       if (f.hour === 'unknown') return 'Time unrecorded';
       if (f.hour !== undefined) return `${f.hour}:00`;
-      if (f.day !== undefined) return f.day.slice(5); // MM-DD
+      if (f.day !== undefined) return f.day;
       return '';
     }),
     datasets: [
@@ -914,11 +947,19 @@ export default function App() {
     scales: {
       x: {
         grid: { display: false },
-        ticks: { font: { family: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", size: 11 }, color: '#64748B' },
+        ticks: {
+          font: { family: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", size: 11 },
+          color: '#64748B',
+          maxRotation: 0,
+          callback(value) {
+            const label = this.getLabelForValue(value);
+            return chartPeriod === 'day' ? label : label.slice(5);
+          },
+        },
         border: { display: false },
         title: {
-          display: true,
-          text: chartPeriod === 'day' ? 'Time of Day' : 'Date',
+          display: chartPeriod === 'day',
+          text: 'Time of Day',
           color: '#94A3B8',
           font: { family: "'JetBrains Mono', monospace", size: 11, weight: '500' },
           padding: { top: 8 },
@@ -1263,11 +1304,11 @@ export default function App() {
         {/* Middle Column — Charts & Schedules */}
         <section className="main-column">
           <div className="tactile-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
               <div className="card-header" style={{ marginBottom: 0 }}>
                 <BarChart3 size={18} />
                 <span className="label-caps">
-                  {chartPeriod === 'day' ? 'TODAY\'S FEEDING VOLUME' : chartPeriod === 'month' ? `${monthDays}-DAY FEEDING VOLUME` : '7-DAY FEEDING VOLUME'}
+                  {historyDate ? (isDayView ? 'Hourly feeding volume' : 'Monthly feeding volume') : chartView.title}
                 </span>
               </div>
               <div style={{ display: 'flex', gap: '4px' }}>
@@ -1275,6 +1316,7 @@ export default function App() {
                   <button
                     key={p}
                     onClick={() => setChartPeriod(p)}
+                    aria-pressed={chartPeriod === p}
                     style={{
                       padding: '4px 10px',
                       fontSize: '0.72rem',
@@ -1295,11 +1337,34 @@ export default function App() {
                 ))}
               </div>
             </div>
+            <div className="chart-date-filter">
+              <label htmlFor="feeding-volume-date">View date</label>
+              <input
+                id="feeding-volume-date"
+                className="form-input"
+                type="date"
+                min="0001-01-01"
+                max={today}
+                value={isDayView ? selectedDate : ''}
+                aria-invalid={!chartURL}
+                aria-describedby={chartURL ? undefined : 'feeding-date-error'}
+                onChange={event => showFeedingDay(event.target.value)}
+              />
+              {isDayView && selectedDate && <button className="btn-secondary" onClick={() => showFeedingDay('')}>Today</button>}
+            </div>
             <div style={{ height: '260px', width: '100%', position: 'relative', transition: 'opacity 0.3s ease', opacity: isChartLoading ? 0.4 : 1 }}>
-              {!isChartLoading && chartFeedings.length > 0 ? (
-                // No key prop — let Chart.js animate the dataset update in place
-                // instead of destroying and recreating the canvas on every period switch.
-                <Bar data={chartData} options={chartOptions} aria-label="Feeding volume in grams" />
+              {!chartURL ? (
+                <div id="feeding-date-error" className="chart-message" role="status">
+                  Choose today or an earlier date.
+                </div>
+              ) : !isChartLoading && hasChartFeedings ? (
+                <Bar
+                  data={chartData}
+                  options={chartOptions}
+                  onClick={isDayView ? undefined : selectPlottedDay}
+                  style={{ cursor: isDayView ? 'default' : 'pointer' }}
+                  aria-label="Feeding volume in grams"
+                />
               ) : isChartLoading ? (
                 // Skeleton bars shown while the first load for this period is in flight
                 <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center', height: '100%', gap: '6px', padding: '0 12px 28px' }}>
@@ -1317,11 +1382,14 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)' }} className="font-mono">
-                  No data for this period
+                <div className="chart-message font-mono" role="status">
+                  {chartLoadFailed ? 'Could not load feeding history.' : isDayView ? 'No feedings recorded for this date.' : 'No data for this period'}
                 </div>
               )}
             </div>
+            {!isDayView && !isChartLoading && hasChartFeedings && (
+              <p className="chart-date-hint">Select a date on the graph to see its hourly feeding volume.</p>
+            )}
           </div>
 
           <FeedingTimeline
